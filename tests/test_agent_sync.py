@@ -189,3 +189,88 @@ def test_dispatch_routes_subcommands(capsys):
     with pytest.raises(SystemExit):
         agent_sync.main(["mcp", "--help"])
     assert "agent_sync.py mcp" in capsys.readouterr().out
+
+
+# ----------------------------------------------------------------- export safety
+def _skill_with_links(tmp_path):
+    """A skill holding a link to a secret outside it, an internal link, and a linked folder."""
+    secret = tmp_path / ".ssh/id_ed25519"
+    secret.parent.mkdir(parents=True)
+    secret.write_text("PRIVATE KEY")
+    d = _mk_skill(tmp_path / ".agents/skills", "leaky")
+    (d / "refs").mkdir()
+    (d / "refs/notes.md").write_text("notes")
+    (d / "stolen.txt").symlink_to(secret)
+    (d / "alias.md").symlink_to(d / "refs/notes.md")
+    (d / "sshdir").symlink_to(secret.parent, target_is_directory=True)
+    return d
+
+
+def test_skill_files_never_leave_the_skill(tmp_path):
+    files, skipped = s.skill_files(_skill_with_links(tmp_path))
+    rels = [str(r) for r, _ in files]
+    assert rels == ["SKILL.md", "alias.md", "refs/notes.md"]
+    assert any("stolen.txt" in n for n in skipped) and any("sshdir" in n for n in skipped)
+
+
+def test_claude_chat_zip_excludes_outside_links(tmp_path, monkeypatch):
+    import zipfile
+    monkeypatch.setenv("SKILLS_BUNDLE_OUT", str(tmp_path / "bundles"))
+    s.write_claude_chat("leaky", _skill_with_links(tmp_path), apply=True)
+    with zipfile.ZipFile(tmp_path / "bundles/leaky.zip") as zf:
+        names = zf.namelist()
+        assert "leaky/stolen.txt" not in names and not any("sshdir" in n for n in names)
+        assert all(b"PRIVATE KEY" not in zf.read(n) for n in names)
+        assert "leaky/alias.md" in names
+
+
+def test_package_excludes_outside_links(tmp_path):
+    _skill_with_links(tmp_path)
+    out = tmp_path / "plugin"
+    args = s.build_parser().parse_args(["package", "--skill", "leaky", "--out", str(out), "--apply"])
+    args.func(args)
+    copied = {p.relative_to(out / "skills/leaky").as_posix() for p in (out / "skills/leaky").rglob("*")}
+    assert "stolen.txt" not in copied and "sshdir" not in copied
+    assert not any(p.is_symlink() for p in out.rglob("*"))
+
+
+def test_copy_mode_excludes_outside_links(tmp_path, monkeypatch):
+    monkeypatch.setattr(s, "_LINK", False)
+    s.copy_native("kiro", "leaky", _skill_with_links(tmp_path), apply=True)
+    dest = tmp_path / ".kiro/skills/leaky"
+    assert not (dest / "stolen.txt").exists() and not (dest / "sshdir").exists()
+
+
+def _skill_calling_server(tmp_path, server_entry):
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {"api": server_entry}}))
+    root = tmp_path / ".agents/skills"
+    d = root / "caller"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text("---\nname: caller\ndescription: x\n---\nCall mcp__api__run.\n")
+
+
+def test_package_refuses_plaintext_secrets(tmp_path):
+    _skill_calling_server(tmp_path, {"type": "http", "url": "https://api.example",
+                                     "headers": {"Authorization": "Bearer abcdefghijklmnopqrstuvwxyz012345"}})
+    out = tmp_path / "plugin"
+    args = s.build_parser().parse_args(["package", "--skill", "caller", "--out", str(out), "--apply"])
+    with pytest.raises(SystemExit):
+        args.func(args)
+    assert not out.exists(), "nothing may be written when secrets are refused"
+
+
+def test_package_writes_secrets_only_with_opt_in(tmp_path):
+    _skill_calling_server(tmp_path, {"command": "run", "env": {"API_KEY": "sekret"}})
+    out = tmp_path / "plugin"
+    args = s.build_parser().parse_args(["package", "--skill", "caller", "--out", str(out),
+                                        "--apply", "--allow-secrets"])
+    args.func(args)
+    assert json.loads((out / "mcp.json").read_text())["mcpServers"]["api"]["env"] == {"API_KEY": "sekret"}
+
+
+def test_package_allows_env_references(tmp_path):
+    _skill_calling_server(tmp_path, {"command": "run", "env": {"API_KEY": "${env:API_KEY}"}})
+    out = tmp_path / "plugin"
+    args = s.build_parser().parse_args(["package", "--skill", "caller", "--out", str(out), "--apply"])
+    args.func(args)
+    assert (out / "mcp.json").is_file()

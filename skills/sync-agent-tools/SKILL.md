@@ -38,7 +38,7 @@ python3 $T doctor            # backup folders / broken links in skills dirs; exi
 | Give every tool the union of all MCP servers | `python3 $T mcp reconcile --apply` |
 | Clean up what `doctor` found | `python3 $T doctor --apply` |
 
-Always run the dry-run first and read what it would change. Existing skills or servers are never overwritten without a prompt; non-interactive runs refuse unless `--yes`. MCP writes refuse plaintext secrets unless `--allow-secrets`. Restart the target app afterwards: most tools read skills and MCP config only at startup.
+Always run the dry-run first and read what it would change. Existing skills or servers are never overwritten without a prompt; non-interactive runs refuse unless `--yes`. MCP writes and `skills package` refuse plaintext secrets unless `--allow-secrets`. Copies, zips and plugins never include links that point outside the skill (they are listed as skipped). Restart the target app afterwards: most tools read skills and MCP config only at startup.
 
 ## Ownership — who updates what
 

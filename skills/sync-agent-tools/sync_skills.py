@@ -50,6 +50,7 @@ import zipfile
 from pathlib import Path
 
 import agent_sync_core as C
+import sync_mcp
 
 # Folder-based tools: a skills directory that holds <name>/SKILL.md. Source or target.
 # `shared` is the single source of truth; codex reads that same folder natively.
@@ -277,6 +278,48 @@ def backup_path(path: Path, skills_dir: bool = False) -> Path | None:
     return dest
 
 
+def skill_files(skill_dir: Path) -> tuple[list[tuple[Path, Path]], list[str]]:
+    """Files that may leave a skill folder, as sorted (relative path, real file) pairs,
+    plus notes on what was skipped.
+
+    Every copy and export goes through this so nothing outside the skill can leak
+    out: the walk never follows links; a link to a file is kept only when it
+    resolves inside the same skill; linked folders are not followed. A link to
+    ~/.ssh placed in a skill therefore never ends up in a zip, plugin or copy.
+    """
+    root = skill_dir.resolve()
+    files: list[tuple[Path, Path]] = []
+    skipped: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):  # followlinks=False
+        d = Path(dirpath)
+        for name in sorted(dirnames):
+            if (d / name).is_symlink():
+                skipped.append(f"{(d / name).relative_to(root)}/ (linked folder, not followed)")
+        dirnames[:] = sorted(n for n in dirnames if n != "__pycache__" and not (d / n).is_symlink())
+        for name in sorted(filenames):
+            f = d / name
+            rel = f.relative_to(root)
+            if f.is_symlink():
+                target = f.resolve()
+                if not (target.is_relative_to(root) and target.is_file()):
+                    skipped.append(f"{rel} (link points outside the skill)")
+                    continue
+                files.append((rel, target))
+            else:
+                files.append((rel, f))
+    return files, skipped
+
+
+def copy_skill(skill_dir: Path, dest: Path) -> list[str]:
+    """Copy a skill's files (per skill_files) into a new folder `dest`; return skip notes."""
+    files, skipped = skill_files(skill_dir)
+    for rel, src in files:
+        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dest / rel)
+    dest.mkdir(parents=True, exist_ok=True)
+    return skipped
+
+
 def _place(skill_dir: Path, dest: Path) -> str:
     """Put the skill at `dest`: a relative symlink to the shared entry, or a
     copy with --copy (or where the OS refuses symlinks)."""
@@ -287,8 +330,8 @@ def _place(skill_dir: Path, dest: Path) -> str:
             return "linked"
         except OSError:
             pass  # e.g. Windows without developer mode — fall back to a copy
-    shutil.copytree(skill_dir, dest)
-    return "copied"
+    skipped = copy_skill(skill_dir, dest)
+    return "copied" + (f" (skipped: {'; '.join(skipped)})" if skipped else "")
 
 
 def copy_native(tool: str, name: str, skill_dir: Path, apply: bool) -> list[str]:
@@ -318,12 +361,13 @@ def copy_native(tool: str, name: str, skill_dir: Path, apply: bool) -> list[str]
 def write_claude_chat(name: str, skill_dir: Path, apply: bool) -> list[str]:
     zip_path = _bundle_out() / f"{name}.zip"
     lines = [f"  bundle {name} -> {zip_path}  (upload via claude.ai Settings > Capabilities > Skills)"]
+    files, skipped = skill_files(skill_dir)
+    lines += [f"    skip  {s}" for s in skipped]
     if apply:
         zip_path.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-            for f in sorted(skill_dir.rglob("*")):
-                if f.is_file() and "__pycache__" not in f.parts:
-                    zf.write(f, arcname=str(Path(name) / f.relative_to(skill_dir)))
+            for rel, src in files:
+                zf.write(src, arcname=str(Path(name) / rel))
         lines.append(f"  wrote {zip_path}")
     return lines
 
@@ -879,7 +923,23 @@ def cmd_package(args) -> None:
             print(f"  • {s}  (used by {server_origin[s]})")
     else:
         print("MCP servers: none detected in the packaged skills.")
+    for sk in wanted:
+        for note in skill_files(skills[sk])[1]:
+            print(f"  skip  {sk}/{note}")
     print()
+
+    # A plugin is made to be shared, so plaintext tokens in the servers' env or
+    # headers must not be written into its mcp.json without an explicit opt-in.
+    hits = sync_mcp.secret_findings(
+        [{"name": n, "env": s.get("env"), "headers": s.get("headers")} for n, s in servers.items()])
+    if hits:
+        where = ", ".join(f"{n}.{k}" for n, k in hits)
+        if args.apply and not args.allow_secrets:
+            C.die(f"plaintext secret(s) in {where} would be written into the plugin's mcp.json, "
+                  f"which is meant to be shared. Change them to env-var references like "
+                  f"${{env:VAR}} in the source config, or re-run with --allow-secrets.")
+        print(f"  ! secret(s) in: {where} — will be written to mcp.json verbatim"
+              f"{' (allowed)' if args.allow_secrets else '; --apply refuses without --allow-secrets'}.\n")
 
     if not args.apply:
         print("Nothing was written. Re-run with --apply to build the plugin.")
@@ -890,7 +950,7 @@ def cmd_package(args) -> None:
     (out / "skills").mkdir(parents=True, exist_ok=True)
     (out / "plugin.json").write_text(json.dumps({"$schema": PLUGIN_SCHEMA, "name": name}, indent=2) + "\n")
     for sk in wanted:
-        shutil.copytree(skills[sk], out / "skills" / sk)
+        copy_skill(skills[sk], out / "skills" / sk)
     if servers:
         (out / "mcp.json").write_text(json.dumps({"mcpServers": servers}, indent=2) + "\n")
     print(f"Wrote plugin to {out}")
@@ -1001,6 +1061,8 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
     pp.add_argument("--out", help="Output dir (default ~/agent-plugins/<name>).")
     pp.add_argument("--no-deps", action="store_true", help="Do not include skill→skill dependencies.")
     pp.add_argument("--apply", action="store_true", help="Write the plugin (default is dry-run).")
+    pp.add_argument("--allow-secrets", action="store_true",
+                    help="Permit writing plaintext secrets from env/headers into the plugin's mcp.json.")
     pp.set_defaults(func=cmd_package)
 
     pi = sub.add_parser("import-plugin", help="Install an Agent Plugin's skills (and MCP servers) into tools.")

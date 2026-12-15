@@ -74,6 +74,10 @@ A target that already links to the shared copy reports `ok (up to date)` and is 
 
 `package` bundles skills plus the MCP servers they call into an [Agent Plugin 1.0.0](https://agent-plugins.org) dir (`plugin.json`, `skills/<name>/`, `mcp.json`). MCP servers are detected from `mcp__<server>__tool` references or the server name in backticks, matched against `~/.claude.json`. `import-plugin` copies the skills once into shared, links them into targets, and prints the `agent_sync.py mcp sync --from <plugin>/mcp.json` command for its servers. Output defaults to `~/agent-plugins/<name>` (`AGENT_PLUGIN_OUT` or `--out`).
 
+A plugin is meant to be shared, so `package --apply` refuses to write MCP servers whose `env` or `headers` hold plaintext secrets unless you pass `--allow-secrets`. Use `${env:VAR}` references in the source config instead.
+
+**Links:** copies, claude.ai zips and plugins never follow links out of a skill. A link to a file inside the same skill is copied as that file. A link pointing outside it, or any linked folder, is skipped and listed in the output, so a stray link (to `~/.ssh`, say) can't leak into something you share.
+
 ## Cross-platform
 
 macOS, Windows, Linux; Python 3.11+, standard library only. On Windows, symlinks need Developer Mode — without it the tool copies instead.
