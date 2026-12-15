@@ -2,14 +2,14 @@
 
 An [Agent Skill](https://agentskills.io) that keeps **Agent Skills** and **MCP servers** in step across AI tools: Claude Code, Claude Desktop, Codex, Antigravity, Kiro, Cursor, VS Code, GitHub Copilot (CLI, JetBrains, Xcode, Eclipse), Grok CLI and claude.ai.
 
-It replaces two earlier skills, `syncing-agent-skills` and `syncing-mcp-servers`, which are now deprecated (see below).
+It replaces two earlier local skills, `syncing-agent-skills` and `syncing-mcp-servers`, which are now deprecated (see below).
 
 ## Install
 
 With Vercel's [`skills`](https://github.com/vercel-labs/skills) CLI, which also keeps it updated:
 
 ```bash
-npx skills add <owner>/sync-agent-tools -g
+npx skills add sohampatwardhan/sync-agent-tools -g
 npx skills update -g sync-agent-tools
 ```
 
