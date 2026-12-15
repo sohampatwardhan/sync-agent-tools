@@ -1,0 +1,19 @@
+name: test
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]  # Windows: symlink tests need Developer Mode; untested
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install pytest
+      - run: python -m pytest -p no:cacheprovider -q tests
+      - name: Validate the skill against the Agent Skills spec
+        run: python skills/sync-agent-tools/agent_sync.py skills validate --from skills

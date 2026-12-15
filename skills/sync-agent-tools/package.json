@@ -1,0 +1,8 @@
+{
+  "name": "sync-agent-tools",
+  "private": true,
+  "description": "Runtime dependencies of the sync-agent-tools skill. `agent_sync.py skills check|update` runs the `skills` CLI at exactly this version.",
+  "dependencies": {
+    "skills": "1.11.0"
+  }
+}

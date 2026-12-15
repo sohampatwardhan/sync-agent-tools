@@ -1,0 +1,13 @@
+# Keeps the `skills` CLI pin in skills/sync-agent-tools/package.json current.
+# `agent_sync.py skills check|update` runs exactly that version, so a bump PR
+# here is how the whole toolchain moves to a new release.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /skills/sync-agent-tools
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
