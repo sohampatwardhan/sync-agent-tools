@@ -467,6 +467,22 @@ def _git(path: Path, *argv: str) -> str | None:
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+def redact_remote(url: str | None) -> str | None:
+    """A git remote URL without any credentials in it.
+
+    https://user:token@host/owner/repo -> https://host/owner/repo. SSH forms such
+    as git@github.com:owner/repo carry no secret and are returned unchanged.
+    """
+    if not url or "://" not in url:
+        return url
+    from urllib.parse import urlsplit, urlunsplit
+    parts = urlsplit(url)
+    if "@" not in parts.netloc:
+        return url
+    host = parts.netloc.rsplit("@", 1)[1]
+    return urlunsplit((parts.scheme, host, parts.path, parts.query, parts.fragment))
+
+
 def skill_source(entry: Path, lock: dict[str, dict]) -> dict:
     """Where one skill in the shared folder comes from, and so how it gets updated.
 
@@ -483,7 +499,7 @@ def skill_source(entry: Path, lock: dict[str, dict]) -> dict:
     real = entry.resolve()
     top = _git(real, "rev-parse", "--show-toplevel")
     if top:
-        remote = _git(Path(top), "remote", "get-url", "origin")
+        remote = redact_remote(_git(Path(top), "remote", "get-url", "origin"))
         unpushed = _git(Path(top), "rev-list", "--count", "@{u}..HEAD")
         return {"skill": name, "kind": "git-repo", "source": remote, "repo": top,
                 "path_in_repo": os.path.relpath(real, top),

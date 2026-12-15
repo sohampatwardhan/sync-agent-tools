@@ -295,3 +295,28 @@ def test_sources_classifies_npx_git_and_local(tmp_path, capsys):
     args = s.build_parser().parse_args(["sources", "--json"])
     args.func(args)
     assert [r["skill"] for r in json.loads(capsys.readouterr().out)] == ["from-npx", "linked", "plain"]
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://user:ghp_secret@github.com/o/r.git", "https://github.com/o/r.git"),
+    ("https://x-access-token:tok@github.com/o/r", "https://github.com/o/r"),
+    ("https://github.com/o/r.git", "https://github.com/o/r.git"),
+    ("git@github.com:o/r.git", "git@github.com:o/r.git"),
+    (None, None),
+])
+def test_redact_remote(url, expected):
+    assert s.redact_remote(url) == expected
+
+
+def test_sources_never_reports_remote_credentials(tmp_path):
+    repo = tmp_path / "GitRepos/myskill"
+    _mk_skill(repo / "skills", "linked")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin",
+                    "https://me:ghp_supersecret@github.com/me/myskill.git"], check=True)
+    root = tmp_path / ".agents/skills"
+    root.mkdir(parents=True)
+    (root / "linked").symlink_to(repo / "skills/linked", target_is_directory=True)
+    row = s.sources_data()[0]
+    assert row["source"] == "https://github.com/me/myskill.git"
+    assert "supersecret" not in json.dumps(row)
