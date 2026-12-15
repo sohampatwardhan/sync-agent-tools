@@ -6,14 +6,20 @@ It replaces two earlier local skills, `syncing-agent-skills` and `syncing-mcp-se
 
 ## Install
 
-With Vercel's [`skills`](https://github.com/vercel-labs/skills) CLI, which also keeps it updated:
+Install with the [`skills` CLI](https://github.com/vercel-labs/skills) (Node.js 22.20 or later). It records the source, so `npx skills update` keeps the skill current:
 
 ```bash
+# every agent you have installed
 npx skills add sohampatwardhan/sync-agent-tools -g
-npx skills update -g sync-agent-tools
+
+# only some agents
+npx skills add sohampatwardhan/sync-agent-tools -g -a claude-code -a codex
+
+# later: pull the latest version
+npx skills update -g
 ```
 
-For development, link the skill folder from a clone instead:
+To work on the skill itself, link the skill folder from a clone instead:
 
 ```bash
 ln -s ~/GitRepos/sync-agent-tools/skills/sync-agent-tools ~/.agents/skills/sync-agent-tools
