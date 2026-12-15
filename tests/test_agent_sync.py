@@ -274,3 +274,24 @@ def test_package_allows_env_references(tmp_path):
     args = s.build_parser().parse_args(["package", "--skill", "caller", "--out", str(out), "--apply"])
     args.func(args)
     assert (out / "mcp.json").is_file()
+
+
+# ----------------------------------------------------------------- sources
+def test_sources_classifies_npx_git_and_local(tmp_path, capsys):
+    root = tmp_path / ".agents/skills"
+    _mk_skill(root, "from-npx")
+    _mk_skill(root, "plain")
+    repo = tmp_path / "GitRepos/myskill"
+    _mk_skill(repo / "skills", "linked")
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (root / "linked").symlink_to(repo / "skills/linked", target_is_directory=True)
+    (tmp_path / ".agents/.skill-lock.json").write_text(json.dumps(
+        {"skills": {"from-npx": {"source": "someone/repo", "commit": "abcdef1234"}}}))
+    rows = {r["skill"]: r for r in s.sources_data()}
+    assert rows["from-npx"]["kind"] == "npx-skills" and rows["from-npx"]["commit"] == "abcdef1"
+    assert rows["linked"]["kind"] == "git-repo" and rows["linked"]["path_in_repo"] == "skills/linked"
+    assert rows["linked"]["dirty"] is True and rows["linked"]["source"] is None
+    assert rows["plain"]["kind"] == "local-only"
+    args = s.build_parser().parse_args(["sources", "--json"])
+    args.func(args)
+    assert [r["skill"] for r in json.loads(capsys.readouterr().out)] == ["from-npx", "linked", "plain"]

@@ -30,6 +30,7 @@ python3 $T doctor            # backup folders / broken links in skills dirs; exi
 | ... into specific tools only | `python3 $T skills sync --skill NAME --target kiro --target copilot-cli --apply` |
 | Remove a skill from one tool (shared copy untouched) | `python3 $T skills unlink --skill NAME --target kiro --apply` |
 | Adopt skills found in only one tool, link everything everywhere | `python3 $T skills reconcile --apply` |
+| How each skill is kept up to date (npx-skills, git repo, or nothing) | `python3 $T skills sources` |
 | Updates for skills installed with `npx skills` | `python3 $T skills check`, then `python3 $T skills update --apply` |
 | Bundle a skill for claude.ai upload | `python3 $T skills sync --skill NAME --target claude-chat --apply` |
 | Package skills + the MCP servers they call as an Agent Plugin | `python3 $T skills package --skill NAME --apply` |
@@ -40,11 +41,23 @@ python3 $T doctor            # backup folders / broken links in skills dirs; exi
 
 Always run the dry-run first and read what it would change. Existing skills or servers are never overwritten without a prompt; non-interactive runs refuse unless `--yes`. MCP writes and `skills package` refuse plaintext secrets unless `--allow-secrets`. Copies, zips and plugins never include links that point outside the skill (they are listed as skipped). Restart the target app afterwards: most tools read skills and MCP config only at startup.
 
-## Ownership — who updates what
+## Keeping skills up to date — npx-first
 
-- **Local skills**: the real folder lives in `~/.agents/skills/<name>` (or is a link from there into a git repo). Edit it there; every tool sees the change through its link.
-- **Skills installed with `npx skills`** (Vercel's `skills` CLI, recorded in `~/.agents/.skill-lock.json`; `status` shows `managed by npx-skills:<source>`): update only through `skills check` / `skills update`, which run the CLI version pinned in this skill's `package.json`. Local edits to these are overwritten on the next update.
-- **gstack skills** are built per host by gstack's own `./setup`; this tool ignores them.
+Every skill, including your own, should come from a GitHub repo and be installed with Vercel's `skills` CLI. It records each skill's source in `~/.agents/.skill-lock.json`, so `skills update` refreshes all of them in one go. `skills sources` shows where each skill stands:
+
+- **npx-skills**: installed by the CLI. Update only through `skills check` / `skills update`, which run the CLI version pinned in this skill's `package.json`. Local edits are overwritten on the next update.
+- **git-repo**: the folder is, or links into, a git checkout. It changes only when that checkout does. Move it to npx-skills once the repo is pushed.
+- **local-only**: a plain folder that nothing updates. Publish it to a GitHub repo (layout `skills/<name>/SKILL.md`), then install it from there.
+
+Moving a skill to npx-skills:
+
+1. Check that the published copy has everything the local folder has (`diff -r`). The install replaces the folder outright, and a dev link with it.
+2. Install it with your usual agents, one `-a` per agent: `npx skills add <owner>/<repo> -g -y --skill <name> -a claude-code -a codex ...`. With `-y` alone, the CLI picks only the agent it runs inside.
+3. Run `python3 $T skills sync --skill <name> --apply` to link any tool the CLI doesn't cover, such as Antigravity's `~/.gemini/config/skills`.
+
+To change your own skill afterwards, edit it in its repo, push, then `skills update`.
+
+gstack skills are built per host by gstack's own `./setup`; this tool ignores them.
 
 ## Details
 

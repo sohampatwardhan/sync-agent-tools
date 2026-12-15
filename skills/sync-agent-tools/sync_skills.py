@@ -458,6 +458,72 @@ def managed_by(name: str, lock: dict[str, dict]) -> str:
     return f"npx-skills:{entry.get('source', '?')}" if entry else "local"
 
 
+def _git(path: Path, *argv: str) -> str | None:
+    """Output of `git -C path argv...`, or None if git fails or is missing."""
+    try:
+        r = subprocess.run(["git", "-C", str(path), *argv], capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def skill_source(entry: Path, lock: dict[str, dict]) -> dict:
+    """Where one skill in the shared folder comes from, and so how it gets updated.
+
+    kind is one of:
+      npx-skills  installed by the `skills` CLI; `skills update` keeps it current
+      git-repo    the folder (or a link) lives in a git checkout; updated by git
+      local-only  a plain folder with no recorded source; nothing updates it
+    """
+    name = entry.name
+    if name in lock:
+        e = lock[name]
+        return {"skill": name, "kind": "npx-skills", "source": e.get("source"),
+                "commit": (e.get("commit") or "")[:7] or None, "update": "skills update"}
+    real = entry.resolve()
+    top = _git(real, "rev-parse", "--show-toplevel")
+    if top:
+        remote = _git(Path(top), "remote", "get-url", "origin")
+        unpushed = _git(Path(top), "rev-list", "--count", "@{u}..HEAD")
+        return {"skill": name, "kind": "git-repo", "source": remote, "repo": top,
+                "path_in_repo": os.path.relpath(real, top),
+                "dirty": bool(_git(Path(top), "status", "--porcelain")),
+                "unpushed": int(unpushed) if unpushed and unpushed.isdigit() else None,
+                "update": "git pull in the repo" if remote else "none (repo has no remote)"}
+    return {"skill": name, "kind": "local-only", "source": None, "update": "none"}
+
+
+def sources_data() -> list[dict]:
+    lock = npx_lock()
+    return [skill_source(e, lock) for e in read_tool_skills("shared").values()]
+
+
+def cmd_sources(args) -> None:
+    """How each shared skill is kept up to date (read-only)."""
+    rows = sources_data()
+    if args.json:
+        print(json.dumps(rows, indent=2, sort_keys=True))
+        return
+    w = max([len(r["skill"]) for r in rows] + [5])
+    for kind in ("npx-skills", "git-repo", "local-only"):
+        group = [r for r in rows if r["kind"] == kind]
+        if not group:
+            continue
+        print(f"\n{kind} ({len(group)}):")
+        for r in group:
+            extra = ""
+            if kind == "npx-skills":
+                extra = f"{r['source']}@{r['commit']}"
+            elif kind == "git-repo":
+                flags = [f for f, on in (("dirty", r["dirty"]), (f"{r['unpushed']} unpushed", r["unpushed"])) if on]
+                extra = f"{r['source'] or '(no remote)'}  {r['path_in_repo']}" + (f"  [{', '.join(flags)}]" if flags else "")
+            print(f"  {r['skill']:<{w}}  {extra}")
+    counts = {k: sum(r["kind"] == k for r in rows) for k in ("npx-skills", "git-repo", "local-only")}
+    print(f"\n{counts['npx-skills']} kept current by `skills update`, {counts['git-repo']} by git, "
+          f"{counts['local-only']} by nothing. Publish a local skill to GitHub and install it with "
+          f"`npx skills add <owner>/<repo> -g` to move it to npx-skills.")
+
+
 def status_data() -> dict:
     """Skill x tool presence matrix, as plain data (sorted, so output is stable).
 
@@ -1047,6 +1113,10 @@ def build_parser(prog: str | None = None) -> argparse.ArgumentParser:
         else:
             pn.set_defaults(apply=True, skill=None)
         pn.set_defaults(func=cmd_npx)
+
+    pso = sub.add_parser("sources", help="How each shared skill is kept up to date: npx-skills, git repo, or nothing.")
+    pso.add_argument("--json", action="store_true", help="Machine-readable output.")
+    pso.set_defaults(func=cmd_sources)
 
     pr = sub.add_parser("reconcile", help="Move every tool's skills into the shared folder and link them everywhere.")
     pr.add_argument("--prefer", help="Authoritative tool when copies conflict (default shared).")
